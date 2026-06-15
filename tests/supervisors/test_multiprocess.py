@@ -173,3 +173,20 @@ def test_multiprocess_sigttou() -> None:
     assert len(supervisor.processes) == 1
     supervisor.signal_queue.append(signal.SIGINT)
     supervisor.join_all()
+
+
+def test_multiprocess_health_check_skipped_when_exiting() -> None:
+    """
+    A queued exit signal must short-circuit the health check, so shutdown is not
+    delayed waiting on (possibly hung) worker health checks.
+    """
+    config = Config(app=app, workers=1)
+    supervisor = Multiprocess(config, target=run, sockets=[])
+
+    class NeverChecked:
+        def is_alive(self, timeout: float = 5) -> bool:  # pragma: no cover
+            raise AssertionError("health check must be skipped when an exit signal is queued")
+
+    supervisor.processes = [NeverChecked()]  # type: ignore[list-item]
+    supervisor.signal_queue.append(signal.SIGTERM)
+    supervisor.keep_subprocess_alive()

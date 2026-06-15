@@ -19,6 +19,13 @@ SIGNALS = {
     if hasattr(signal, f"SIG{x}")
 }
 
+# Signals whose handlers request shutdown (see `handle_int`/`handle_term`/`handle_break`).
+EXIT_SIGNALS = {
+    getattr(signal, f"SIG{x}")
+    for x in "INT TERM BREAK".split()
+    if hasattr(signal, f"SIG{x}")
+}
+
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -164,6 +171,13 @@ class Multiprocess:
             return  # parent process is exiting, no need to keep subprocess alive
 
         for idx, process in enumerate(self.processes):
+            # An exit signal (SIGINT/SIGTERM/SIGBREAK) queued while we are blocked on a
+            # hung worker's healthcheck is only acted on by `handle_signals()` on the next
+            # loop iteration. Bail out before the next blocking ping so shutdown isn't
+            # delayed by up to `workers * timeout_worker_healthcheck` seconds when workers hang.
+            if any(sig in EXIT_SIGNALS for sig in tuple(self.signal_queue)):
+                return
+
             if process.is_alive(timeout=self.config.timeout_worker_healthcheck):
                 continue
 
