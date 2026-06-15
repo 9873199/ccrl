@@ -1,25 +1,29 @@
 version: "3.8"
 services:
   nacos1:
-    image: nacos/nacos-server:${NACOS_VERSION}
+    hostname: nacos1
     container_name: nacos1
+    image: nacos/nacos-server:${NACOS_VERSION}
     networks:
       nacos_net:
         ipv4_address: 172.16.238.10
     volumes:
       - ./cluster-logs/nacos1:/home/nacos/logs
     ports:
+      - "7848:7848"
       - "8080:8080"
       - "8848:8848"
       - "9848:9848"
+      - "9849:9849"
     env_file:
       - ../env/nacos-ip.env
-    restart: on-failure
+    restart: always
     depends_on:
       mysql:
         condition: service_healthy
 
   nacos2:
+    hostname: nacos2
     image: nacos/nacos-server:${NACOS_VERSION}
     container_name: nacos2
     networks:
@@ -28,9 +32,11 @@ services:
     volumes:
       - ./cluster-logs/nacos2:/home/nacos/logs
     ports:
+      - "7849:7848"
       - "8080:8080"
       - "8849:8848"
       - "9849:9848"
+      - "9850:9849"
     env_file:
       - ../env/nacos-ip.env
     restart: always
@@ -38,6 +44,7 @@ services:
       mysql:
         condition: service_healthy
   nacos3:
+    hostname: nacos3
     image: nacos/nacos-server:${NACOS_VERSION}
     container_name: nacos3
     networks:
@@ -46,9 +53,11 @@ services:
     volumes:
       - ./cluster-logs/nacos3:/home/nacos/logs
     ports:
+      - "7850:7848"
       - "8080:8080"
       - "8850:8848"
       - "9850:9848"
+      - "9851:9849"
     env_file:
       - ../env/nacos-ip.env
     restart: always
