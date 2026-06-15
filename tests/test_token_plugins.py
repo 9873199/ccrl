@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch, MagicMock
 from jwcrypto import jwt, jwk
 
-from websockify.token_plugins import parse_source_args, ReadOnlyTokenFile, JWTTokenApi, TokenRedis
+from websockify.token_plugins import parse_source_args, ReadOnlyTokenFile, StaticToken, JWTTokenApi, TokenRedis
 
 
 class ParseSourceArgumentsTestCase(unittest.TestCase):
@@ -106,6 +106,48 @@ class ReadOnlyTokenFileTestCase(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result[0], "remote_host")
         self.assertEqual(result[1], "remote_port")
+
+
+class StaticTokenTestCase(unittest.TestCase):
+    def test_single_mapping(self):
+        plugin = StaticToken('mytoken=remote_host:remote_port')
+        result = plugin.lookup('mytoken')
+
+        self.assertEqual(result, ['remote_host', 'remote_port'])
+
+    def test_unknown_token(self):
+        plugin = StaticToken('mytoken=remote_host:remote_port')
+
+        self.assertIsNone(plugin.lookup('othertoken'))
+
+    def test_multiple_mappings(self):
+        plugin = StaticToken('tok1=host1:1111,tok2=host2:2222')
+
+        self.assertEqual(plugin.lookup('tok1'), ['host1', '1111'])
+        self.assertEqual(plugin.lookup('tok2'), ['host2', '2222'])
+
+    def test_whitespace_is_stripped(self):
+        plugin = StaticToken(' tok1 = host1:1111 , tok2 = host2:2222 ')
+
+        self.assertEqual(plugin.lookup('tok1'), ['host1', '1111'])
+        self.assertEqual(plugin.lookup('tok2'), ['host2', '2222'])
+
+    def test_ipv6_target(self):
+        plugin = StaticToken('mytoken=[::1]:5901')
+
+        self.assertEqual(plugin.lookup('mytoken'), ['[::1]', '5901'])
+
+    def test_missing_separator(self):
+        with self.assertRaises(SystemExit):
+            StaticToken('mytoken-remote_host:remote_port')
+
+    def test_missing_port(self):
+        with self.assertRaises(SystemExit):
+            StaticToken('mytoken=remote_host')
+
+    def test_empty_source(self):
+        with self.assertRaises(SystemExit):
+            StaticToken('')
 
 
 class JWSTokenTestCase(unittest.TestCase):

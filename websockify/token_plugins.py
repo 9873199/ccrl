@@ -110,6 +110,52 @@ class TokenFileName(BasePlugin):
             return None
 
 
+class StaticToken(BasePlugin):
+    """Token plugin for inline ``token=host:port`` mappings.
+
+    The token source is one or more mappings given directly on the command
+    line, so that a single rule does not require a separate token file or an
+    external service. Each mapping has the format:
+
+        <token>=<host>:<port>
+
+    For a single mapping use:
+
+        --token-plugin StaticToken --token-source mytoken=example.com:5901
+
+    Multiple mappings can be supplied as a comma-separated list (hosts and
+    ports never contain commas):
+
+        --token-plugin StaticToken --token-source mytoken=example.com:5901,other=10.0.0.2:5902
+    """
+    def __init__(self, src):
+        super().__init__(src)
+        self._targets = {}
+        for entry in src.split(','):
+            entry = entry.strip()
+            if not entry:
+                continue
+            token, sep, target = entry.partition('=')
+            token = token.strip()
+            target = target.strip()
+            if not sep or not token or ':' not in target:
+                logger.error(
+                    "The provided --token-source='%s' is not in the expected "
+                    "format <token>=<host>:<port>[,<token>=<host>:<port>...]" %
+                    src)
+                sys.exit()
+            self._targets[token] = target.rsplit(':', 1)
+
+        if not self._targets:
+            logger.error(
+                "The provided --token-source='%s' does not contain any "
+                "<token>=<host>:<port> mapping" % src)
+            sys.exit()
+
+    def lookup(self, token):
+        return self._targets.get(token)
+
+
 class BaseTokenAPI(BasePlugin):
     # source is a url with a '%s' in it where the token
     # should go

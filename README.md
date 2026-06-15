@@ -108,7 +108,10 @@ These are not necessary for the basic operation.
   reach websockify, if you use `--host-token`. This functionality is
   activated with the `--token-plugin CLASS` and `--token-source ARG`
   options, where CLASS is usually one from token_plugins.py and ARG is
-  the plugin's configuration.
+  the plugin's configuration. For simple cases where you just want to map
+  a token to a target without a separate file or service, the
+  `StaticToken` plugin accepts the mapping inline, e.g.
+  `--token-plugin StaticToken --token-source mytoken=example.com:5901`.
 
 ### Other implementations of websockify
 
