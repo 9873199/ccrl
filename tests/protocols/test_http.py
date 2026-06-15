@@ -746,6 +746,7 @@ async def test_max_concurrency(http_protocol_cls: type[HTTPProtocol]):
                 b"HTTP/1.1 503 Service Unavailable",
                 b"content-type: text/plain; charset=utf-8",
                 b"content-length: 19",
+                b"retry-after: 5",
                 b"connection: close",
                 b"",
                 b"Service Unavailable",

@@ -6,6 +6,10 @@ CLOSE_HEADER = (b"connection", b"close")
 
 HIGH_WATER_LIMIT = 65536
 
+# Seconds advertised via the ``Retry-After`` header on the 503 response that is
+# returned when ``limit_concurrency`` is exceeded, hinting clients to retry.
+SERVICE_UNAVAILABLE_RETRY_AFTER = 5
+
 
 class FlowControl:
     def __init__(self, transport: asyncio.Transport) -> None:
@@ -47,6 +51,7 @@ async def service_unavailable(scope: Scope, receive: ASGIReceiveCallable, send: 
             "headers": [
                 (b"content-type", b"text/plain; charset=utf-8"),
                 (b"content-length", b"19"),
+                (b"retry-after", str(SERVICE_UNAVAILABLE_RETRY_AFTER).encode("ascii")),
                 (b"connection", b"close"),
             ],
         }
