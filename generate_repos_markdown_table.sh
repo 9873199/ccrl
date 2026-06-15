@@ -21,18 +21,23 @@ srcdir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 cd "$srcdir"
 
-if uname -s | grep -q Darwin; then
-    sed(){
-        gsed "$@"
-    }
+# Prefer GNU sed (gsed on macOS via Homebrew); fall back to system sed
+SED="sed"
+if [ "$(uname -s)" = "Darwin" ] && command -v gsed >/dev/null 2>&1; then
+    SED="gsed"
 fi
 
-{
+generate_table(){
+    echo "| Repo Label | URL |"
+    echo "| --- | --- |"
+    "$SED" -E 's/#.*//; /^[[:space:]]*$/d; /^[[:digit:]]+$/d' helm-repos.txt |
+    "$SED" -E 's/^/| /; s/[[:blank:]][[:blank:]]+/ | /; s/$/ |/'
+}
 
-echo "| Repo Label | URL |"
-echo "| --- | --- |"
-sed 's/#.*//; /^[[:digit:]]*$/d' helm-repos.txt |
-sed 's/^/| /; s/  \+/ | /; s/$/|/'
+table="$(generate_table)"
 
-} |
-pandoc -t gfm
+if command -v pandoc >/dev/null 2>&1; then
+    printf '%s\n' "$table" | pandoc -f gfm -t gfm
+else
+    printf '%s\n' "$table"
+fi
