@@ -63,6 +63,7 @@ class Server:
         self.last_notified = 0.0
 
         self._captured_signals: list[int] = []
+        self._uds_created = False  # pragma: py-win32
 
     @functools.cached_property
     def limit_max_requests(self) -> int | None:
@@ -164,6 +165,7 @@ class Server:
             assert server.sockets is not None  # mypy
             listeners = server.sockets
             self.servers = [server]
+            self._uds_created = True
 
         else:
             # Standard case. Create a socket from a host/port pair.
@@ -294,6 +296,12 @@ class Server:
             )
             for t in self.server_state.tasks:
                 t.cancel(msg="Task cancelled, timeout graceful shutdown exceeded")
+
+        # Remove the UDS socket file if this server instance created it.
+        # This must happen before `capture_signals` re-raises the signal, which
+        # would terminate the process before the `finally` block in `run()`.
+        if self._uds_created and os.path.exists(config.uds):  # pragma: py-win32
+            os.remove(config.uds)
 
         # Send the lifespan shutdown event, and wait for application shutdown.
         if not self.force_exit:

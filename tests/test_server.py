@@ -5,6 +5,7 @@ import contextlib
 import contextvars
 import json
 import logging
+import os
 import signal
 import sys
 from collections.abc import Callable, Generator
@@ -261,3 +262,57 @@ async def test_reset_contextvars_asyncio(
     ) as extract_json_body:
         assert await extract_json_body(large_request) == {}
         assert await extract_json_body(SIMPLE_GET_REQUEST) == {}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="require unix-like system")
+async def test_server_serve_cleans_up_uds(short_socket_name: str):  # pragma: py-win32
+    """Test that Server.serve() removes the UDS socket file on shutdown.
+
+    Regression test: previously, UDS cleanup only happened in the ``finally``
+    block of ``uvicorn.main.run()``.  When users started the server via the
+    programmatic ``Server.serve()`` API, or when a ``SIGTERM`` caused
+    ``capture_signals`` to re-raise before reaching that ``finally`` block,
+    the socket file was left behind and the next startup would fail with
+    ``OSError: Address already in use``.
+    """
+    config = Config(app=app, uds=short_socket_name)
+    server = Server(config=config)
+
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.01)
+
+    # The socket file must exist while the server is running.
+    assert os.path.exists(short_socket_name)
+
+    server.should_exit = True
+    await task
+
+    # The socket file must have been removed after shutdown.
+    assert not os.path.exists(short_socket_name)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="require unix-like system")
+async def test_server_serve_cleans_up_uds_on_signal(short_socket_name: str):  # pragma: py-win32
+    """Test that UDS is cleaned up when the server is stopped by SIGTERM.
+
+    When SIGTERM is received, ``capture_signals`` re-raises it after
+    ``serve()`` returns.  The socket file must be removed *before* the
+    re-raise so it doesn't persist after process termination.
+    """
+    config = Config(app=app, uds=short_socket_name)
+    server = Server(config=config)
+
+    async def send_sigterm():
+        while not server.started:
+            await asyncio.sleep(0.01)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    asyncio.create_task(send_sigterm())
+
+    with capture_signal_sync(signal.SIGTERM) as witness:
+        await server.serve()
+
+    assert witness
+    assert server.should_exit
+    assert not os.path.exists(short_socket_name)
