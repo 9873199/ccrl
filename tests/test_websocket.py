@@ -146,6 +146,39 @@ class PingPongTest(unittest.TestCase):
         self.assertEqual(self.sock.data, b'\x8a\x03foo')
 
 
+class RecvTextFrameTest(unittest.TestCase):
+    def setUp(self):
+        self.ws = websocket.WebSocket()
+        self.sock = FakeSocket()
+        self.ws.accept(self.sock, {'upgrade': 'websocket',
+                                   'Sec-WebSocket-Version': '13',
+                                   'Sec-WebSocket-Key': 'DKURYVK9cRFul1vOZVA56Q=='})
+        self.sock.data = b''
+
+    def test_text_frame_forwarded_as_bytes(self):
+        # A masked, complete text frame carrying "Hello". Previously this
+        # closed the connection; now the UTF-8 payload is returned verbatim.
+        buf = b'\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58'
+        self.ws._recv_queue.append(self.ws._decode_hybi(buf))
+
+        self.assertEqual(self.ws.recvmsg(), b'Hello')
+        # The connection must stay open (no close frame sent).
+        self.assertFalse(self.ws._sent_close)
+
+    def test_fragmented_text_message(self):
+        # A text message split across an initial text frame (fin=0) and a
+        # continuation frame (fin=1) is reassembled into the raw byte stream.
+        self.ws._recv_queue.append({'fin': 0, 'opcode': 0x1,
+                                    'masked': True, 'length': 0,
+                                    'payload': b'Hel'})
+        self.ws._recv_queue.append({'fin': 1, 'opcode': 0x0,
+                                    'masked': True, 'length': 0,
+                                    'payload': b'lo'})
+
+        self.assertEqual(self.ws.recvmsg(), b'Hello')
+        self.assertFalse(self.ws._sent_close)
+
+
 class HyBiEncodeDecodeTestCase(unittest.TestCase):
     def test_decode_hybi_text(self):
         buf = b'\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58'

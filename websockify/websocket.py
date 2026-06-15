@@ -634,9 +634,11 @@ class WebSocket:
                     msg = self._partial_msg
                     self._partial_msg = b''
                     return msg
-            elif frame["opcode"] == 0x1:
-                self.shutdown(socket.SHUT_RDWR, 1003, "Unsupported: Text frames are not supported")
-            elif frame["opcode"] == 0x2:
+            elif frame["opcode"] in (0x1, 0x2):
+                # Text frames (0x1) are handled identically to binary
+                # frames (0x2). The payload is forwarded verbatim as the
+                # UTF-8 byte stream it already is, with no decoding or
+                # re-encoding, so backends receive the raw bytes either way.
                 if self._partial_msg:
                     self.shutdown(socket.SHUT_RDWR, 1002, "Procotol error: Unexpected new frame")
                     continue
