@@ -151,8 +151,11 @@ do
     continue
   fi
 
+  # Compact JSON to a single line (removes literal \t\r\n that break the index format)
+  COMPACT_JSON="$(printf '%s' "$JSON" | jq -c .)"
+
   # Store stars, JSON, and comment separated by ASCII Unit Separator (0x1F)
-  printf '%s\x1F%s\x1F%s\n' "$STARS" "${JSON//[$'\t\r\n']}" "$comment" >> index
+  printf '%s\x1F%s\x1F%s\n' "$STARS" "$COMPACT_JSON" "$comment" >> index
 
   # Progress indicator
   if [ $((processed % 100)) -eq 0 ]; then
