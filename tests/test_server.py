@@ -5,6 +5,7 @@ import contextlib
 import contextvars
 import json
 import logging
+import os
 import signal
 import sys
 from collections.abc import Callable, Generator
@@ -120,6 +121,28 @@ async def test_shutdown_on_early_exit_during_startup(unused_tcp_port: int):
 
     assert startup_complete
     assert shutdown_complete, "lifespan.shutdown was not called despite startup completing"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="require unix-like system")
+async def test_server_removes_own_unix_socket_on_shutdown(short_socket_name: str):  # pragma: py-win32
+    """A Server that binds its own UNIX domain socket must delete the socket file on
+    shutdown, even when driven directly via `serve()` (i.e. bypassing the cleanup in
+    `uvicorn.run`). Otherwise the file is left behind and the next bind fails with
+    `OSError: Address already in use`.
+    """
+    config = Config(app=dummy_app, uds=short_socket_name, loop="asyncio")
+    server = Server(config=config)
+
+    async def stop_when_started() -> None:
+        while not server.started:
+            await asyncio.sleep(0.01)
+        assert os.path.exists(short_socket_name)
+        server.should_exit = True
+
+    asyncio.create_task(stop_when_started())
+    await server.serve()
+
+    assert not os.path.exists(short_socket_name)
 
 
 async def test_request_than_limit_max_requests_warn_log(

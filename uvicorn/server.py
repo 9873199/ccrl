@@ -75,7 +75,18 @@ class Server:
 
     async def serve(self, sockets: list[socket.socket] | None = None) -> None:
         with self.capture_signals():
-            await self._serve(sockets)
+            try:
+                await self._serve(sockets)
+            finally:
+                # If this server bound its own UNIX domain socket (rather than
+                # being handed pre-bound `sockets`, as multiprocess workers are),
+                # remove the socket file on the way out. This runs for every exit
+                # path -- graceful shutdown, SIGTERM/SIGINT, or a direct
+                # `serve()`/`run()` call -- and happens before `capture_signals`
+                # re-raises a captured signal, so the stale socket file can't be
+                # left behind to make the next bind fail with EADDRINUSE.
+                if sockets is None and self.config.uds and os.path.exists(self.config.uds):
+                    os.remove(self.config.uds)  # pragma: py-win32
 
     async def _serve(self, sockets: list[socket.socket] | None = None) -> None:
         process_id = os.getpid()
