@@ -21,7 +21,7 @@ srcdir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 cd "$srcdir"
 
-if uname -s | grep -q Darwin; then
+if uname -s | grep -q Darwin && command -v gsed >/dev/null 2>&1; then
     sed(){
         gsed "$@"
     }
@@ -32,7 +32,11 @@ fi
 echo "| Repo Label | URL |"
 echo "| --- | --- |"
 sed 's/#.*//; /^[[:digit:]]*$/d' helm-repos.txt |
-sed 's/^/| /; s/  \+/ | /; s/$/|/'
+sed 's/^/| /; s/ \{2,\}/ | /; s/$/|/'
 
 } |
-pandoc -t gfm
+if command -v pandoc >/dev/null 2>&1; then
+    pandoc -t gfm
+else
+    cat
+fi
