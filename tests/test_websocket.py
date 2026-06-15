@@ -214,3 +214,68 @@ class HyBiEncodeDecodeTestCase(unittest.TestCase):
         expected = b'\x81\x05\x48\x65\x6c\x6c\x6f'
 
         self.assertEqual(res, expected)
+
+
+class RecvmsgTestCase(unittest.TestCase):
+    """Tests for WebSocket._recvmsg() frame handling."""
+
+    def _make_ws(self):
+        """Create a WebSocket in client mode (unmasked frames accepted)."""
+        ws = websocket.WebSocket()
+        ws.client = True
+        return ws
+
+    def test_text_frame_single(self):
+        """A single fin text frame (opcode 0x1) returns its payload bytes."""
+        ws = self._make_ws()
+        ws._recv_queue.append({
+            "opcode": 0x1, "fin": 1, "masked": False,
+            "length": 5, "payload": b'Hello',
+        })
+        result = ws._recvmsg()
+        self.assertEqual(result, b'Hello')
+
+    def test_text_frame_fragmented(self):
+        """Fragmented text frames (opcode 0x1 + continuation 0x0) are
+        reassembled correctly."""
+        ws = self._make_ws()
+        ws._recv_queue.append({
+            "opcode": 0x1, "fin": 0, "masked": False,
+            "length": 3, "payload": b'Hel',
+        })
+        # First fragment: no complete message yet, _recvmsg raises
+        self.assertRaises(websocket.WebSocketWantReadError, ws._recvmsg)
+        self.assertEqual(ws._partial_msg, b'Hel')
+
+        # Continuation frame completes the message
+        ws._recv_queue.append({
+            "opcode": 0x0, "fin": 1, "masked": False,
+            "length": 2, "payload": b'lo',
+        })
+        result = ws._recvmsg()
+        self.assertEqual(result, b'Hello')
+        self.assertEqual(ws._partial_msg, b'')
+
+    def test_binary_frame_single(self):
+        """Binary frame (opcode 0x2) still works as before."""
+        ws = self._make_ws()
+        ws._recv_queue.append({
+            "opcode": 0x2, "fin": 1, "masked": False,
+            "length": 4, "payload": b'\x01\x02\x03\x04',
+        })
+        result = ws._recvmsg()
+        self.assertEqual(result, b'\x01\x02\x03\x04')
+
+    def test_text_frame_utf8_bytes_passthrough(self):
+        """Text frame payload with multi-byte UTF-8 is forwarded as raw
+        bytes without decoding."""
+        ws = self._make_ws()
+        # "日本語" encoded as UTF-8
+        payload = '日本語'.encode('utf-8')
+        ws._recv_queue.append({
+            "opcode": 0x1, "fin": 1, "masked": False,
+            "length": len(payload), "payload": payload,
+        })
+        result = ws._recvmsg()
+        self.assertEqual(result, payload)
+        self.assertIsInstance(result, bytes)
