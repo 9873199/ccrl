@@ -39,6 +39,45 @@ class BasePlugin():
         return None
 
 
+class StaticToken(BasePlugin):
+    """Inline token-to-host:port mappings from the command line.
+
+    The token source is a comma-separated list of ``token=host:port``
+    entries, allowing simple mappings without any external file, database
+    or HTTP service.
+
+    Single mapping::
+
+        --token-plugin StaticToken --token-source mytoken=example.com:5901
+
+    Multiple mappings::
+
+        --token-plugin StaticToken \\
+            --token-source token1=host1:5901,token2=host2:5902
+    """
+
+    def __init__(self, src):
+        super().__init__(src)
+        self._targets = {}
+        if not src:
+            return
+        for mapping in src.split(','):
+            mapping = mapping.strip()
+            if not mapping:
+                continue
+            try:
+                token, target = mapping.split('=', 1)
+                host, port = target.rsplit(':', 1)
+                self._targets[token.strip()] = [host.strip(), port.strip()]
+            except ValueError:
+                logger.error(
+                    "Invalid StaticToken mapping '%s' "
+                    "(expected 'token=host:port')" % mapping)
+
+    def lookup(self, token):
+        return self._targets.get(token)
+
+
 class ReadOnlyTokenFile(BasePlugin):
     # source is a token file with lines like
     #   token: host:port

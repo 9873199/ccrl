@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch, MagicMock
 from jwcrypto import jwt, jwk
 
-from websockify.token_plugins import parse_source_args, ReadOnlyTokenFile, JWTTokenApi, TokenRedis
+from websockify.token_plugins import parse_source_args, ReadOnlyTokenFile, JWTTokenApi, TokenRedis, StaticToken
 
 
 class ParseSourceArgumentsTestCase(unittest.TestCase):
@@ -30,6 +30,68 @@ class ParseSourceArgumentsTestCase(unittest.TestCase):
         ]
         for src, args in params:
             self.assertEqual(args, parse_source_args(src))
+
+
+class StaticTokenTestCase(unittest.TestCase):
+    def test_empty_source(self):
+        plugin = StaticToken('')
+        self.assertIsNone(plugin.lookup('anything'))
+
+    def test_none_source(self):
+        plugin = StaticToken(None)
+        self.assertIsNone(plugin.lookup('anything'))
+
+    def test_single_mapping(self):
+        plugin = StaticToken('mytoken=example.com:5901')
+        result = plugin.lookup('mytoken')
+        self.assertIsNotNone(result)
+        self.assertEqual(result[0], 'example.com')
+        self.assertEqual(result[1], '5901')
+
+    def test_single_mapping_not_found(self):
+        plugin = StaticToken('mytoken=example.com:5901')
+        self.assertIsNone(plugin.lookup('wrongtoken'))
+
+    def test_multiple_mappings(self):
+        plugin = StaticToken('token1=host1:5901,token2=host2:5902')
+        result1 = plugin.lookup('token1')
+        result2 = plugin.lookup('token2')
+        self.assertEqual(result1, ['host1', '5901'])
+        self.assertEqual(result2, ['host2', '5902'])
+
+    def test_multiple_mappings_with_spaces(self):
+        plugin = StaticToken(' token1 = host1:5901 , token2 = host2:5902 ')
+        self.assertEqual(plugin.lookup('token1'), ['host1', '5901'])
+        self.assertEqual(plugin.lookup('token2'), ['host2', '5902'])
+
+    def test_ipv4_target(self):
+        plugin = StaticToken('mytoken=192.168.1.100:5901')
+        result = plugin.lookup('mytoken')
+        self.assertEqual(result, ['192.168.1.100', '5901'])
+
+    def test_invalid_mapping_no_equals(self):
+        plugin = StaticToken('badmapping')
+        self.assertIsNone(plugin.lookup('badmapping'))
+
+    def test_invalid_mapping_no_port(self):
+        plugin = StaticToken('token=hostonly')
+        # rsplit(':', 1) on 'hostonly' returns ['hostonly'], which has
+        # length 1 — not enough to unpack, so the entry is skipped.
+        self.assertIsNone(plugin.lookup('token'))
+
+    def test_mixed_valid_and_invalid(self):
+        plugin = StaticToken('good=host:1234,badmapping')
+        self.assertEqual(plugin.lookup('good'), ['host', '1234'])
+        self.assertIsNone(plugin.lookup('badmapping'))
+
+    def test_trailing_comma(self):
+        plugin = StaticToken('mytoken=host:1234,')
+        self.assertEqual(plugin.lookup('mytoken'), ['host', '1234'])
+
+    def test_empty_entries_between_commas(self):
+        plugin = StaticToken('a=h1:1,,b=h2:2')
+        self.assertEqual(plugin.lookup('a'), ['h1', '1'])
+        self.assertEqual(plugin.lookup('b'), ['h2', '2'])
 
 
 class ReadOnlyTokenFileTestCase(unittest.TestCase):
