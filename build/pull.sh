@@ -152,7 +152,7 @@ do
   fi
 
   # Store stars, JSON, and comment separated by ASCII Unit Separator (0x1F)
-  printf '%s\x1F%s\x1F%s\n' "$STARS" "${JSON//[$'\t\r\n']}" "$comment" >> index
+  printf '%s\x1F%s\x1F%s\n' "$STARS" "$(echo "$JSON" | jq -c .)" "$comment" >> index
 
   # Progress indicator
   if [ $((processed % 100)) -eq 0 ]; then
