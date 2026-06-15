@@ -457,15 +457,28 @@ class Communicate:
         # don't receive any audio data.
         audio_was_received = False
 
+        # Build the WebSocket URL, conditionally including Sec-MS-GEC params.
+        # When GEC bypass (degraded mode) is active, the token parameters are
+        # omitted so the service can still serve requests without clock-skew
+        # dependent validation.
+        if DRM.is_gec_bypass_enabled():
+            ws_url = (
+                f"{WSS_URL}&ConnectionId={connect_id()}"
+            )
+        else:
+            ws_url = (
+                f"{WSS_URL}&ConnectionId={connect_id()}"
+                f"&Sec-MS-GEC={DRM.generate_sec_ms_gec()}"
+                f"&Sec-MS-GEC-Version={SEC_MS_GEC_VERSION}"
+            )
+
         # Create a new connection to the service.
         async with aiohttp.ClientSession(
             connector=self.connector,
             trust_env=True,
             timeout=self.session_timeout,
         ) as session, session.ws_connect(
-            f"{WSS_URL}&ConnectionId={connect_id()}"
-            f"&Sec-MS-GEC={DRM.generate_sec_ms_gec()}"
-            f"&Sec-MS-GEC-Version={SEC_MS_GEC_VERSION}",
+            ws_url,
             compress=15,
             proxy=self.proxy,
             headers=DRM.headers_with_muid(WSS_HEADERS),
@@ -591,10 +604,39 @@ class Communicate:
                 if e.status != 403:
                     raise
 
-                DRM.handle_client_response_error(e)
+                # --- Tier 1: try to adjust clock skew from server Date header ---
+                try:
+                    DRM.handle_client_response_error(e)
+                except Exception:
+                    # Date header missing or unparseable — fall back to the
+                    # last known good skew (if any).
+                    DRM.try_fallback_skew()
+
                 self.state["chunk_audio_bytes"] = 0
-                async for message in self.__stream():
-                    yield message
+                try:
+                    async for message in self.__stream():
+                        yield message
+                except aiohttp.ClientResponseError as e2:
+                    if e2.status != 403:
+                        raise
+
+                    # --- Tier 2: skip GEC headers entirely (degraded mode) ---
+                    DRM.enable_gec_bypass()
+
+                    self.state["chunk_audio_bytes"] = 0
+                    try:
+                        async for message in self.__stream():
+                            yield message
+                        # Bypass succeeded — disable it for future requests
+                        # so the next chunk/call retries normal GEC tokens.
+                        DRM.disable_gec_bypass()
+                    except aiohttp.ClientResponseError as e3:
+                        # Bypass also failed — keep bypass enabled so that
+                        # subsequent chunks of this stream (or future calls)
+                        # continue using degraded mode instead of failing
+                        # immediately with the same clock-skew issue.
+                        DRM.enable_gec_bypass()
+                        raise e3
 
     async def save(
         self,

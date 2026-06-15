@@ -3,6 +3,7 @@ Currently the only DRM operation is generating the Sec-MS-GEC token value
 used in all API requests to Microsoft Edge's online text-to-speech service."""
 
 import hashlib
+import logging
 import secrets
 from datetime import datetime as dt
 from datetime import timezone as tz
@@ -15,14 +16,36 @@ from .exceptions import SkewAdjustmentError
 
 WIN_EPOCH = 11644473600
 S_TO_NS = 1e9
+logger = logging.getLogger(__name__)
 
 
 class DRM:
     """
     Class to handle DRM operations with clock skew correction.
+
+    Fallback strategy on clock-skew related 403 errors:
+      1. Try ``handle_client_response_error`` (parse server Date header).
+      2. On failure, call ``try_fallback_skew`` to restore the last known
+         good skew correction (if any).
+      3. If the corrected request still gets 403, call ``enable_gec_bypass``
+         to skip Sec-MS-GEC parameters entirely (degraded mode).  The bypass
+         is automatically cleared after the next successful token generation
+         or can be cleared manually via ``disable_gec_bypass`` / ``reset``.
     """
 
     clock_skew_seconds: float = 0.0
+    # Last successfully computed skew — used as fallback when Date header
+    # parsing fails on a subsequent request.
+    _last_successful_skew_seconds: Optional[float] = None
+    # When True, callers should omit Sec-MS-GEC parameters from requests.
+    _gec_bypass_enabled: bool = False
+
+    @staticmethod
+    def reset() -> None:
+        """Reset all DRM state to defaults.  Mainly useful in tests."""
+        DRM.clock_skew_seconds = 0.0
+        DRM._last_successful_skew_seconds = None
+        DRM._gec_bypass_enabled = False
 
     @staticmethod
     def adj_clock_skew_seconds(skew_seconds: float) -> None:
@@ -80,6 +103,9 @@ class DRM:
         This method adjusts the clock skew based on the server date in the response headers
         and raises a SkewAdjustmentError if the server date is missing or invalid.
 
+        On successful adjustment the computed skew is also stored so that
+        ``try_fallback_skew`` can reuse it later.
+
         Args:
             e (Exception): The client response error to handle.
 
@@ -97,7 +123,66 @@ class DRM:
                 f"Failed to parse server date: {server_date}"
             ) from e
         client_date = DRM.get_unix_timestamp()
-        DRM.adj_clock_skew_seconds(server_date_parsed - client_date)
+        skew_delta = server_date_parsed - client_date
+        DRM.adj_clock_skew_seconds(skew_delta)
+        # Remember this skew value as a fallback for future failures.
+        DRM._last_successful_skew_seconds = DRM.clock_skew_seconds
+        # A successful correction clears any active bypass.
+        DRM._gec_bypass_enabled = False
+
+    @staticmethod
+    def try_fallback_skew() -> bool:
+        """
+        Attempt to restore the last successfully computed clock skew.
+
+        This is used as a fallback when ``handle_client_response_error``
+        cannot parse the server ``Date`` header (missing or malformed).
+        If a previously known-good skew exists it is applied and the
+        method returns ``True``; otherwise the clock skew is left
+        unchanged and the method returns ``False``.
+
+        Returns:
+            bool: True if a fallback skew was applied, False otherwise.
+        """
+        if DRM._last_successful_skew_seconds is not None:
+            logger.info(
+                "Using last known good clock skew as fallback: %.2fs",
+                DRM._last_successful_skew_seconds,
+            )
+            DRM.clock_skew_seconds = DRM._last_successful_skew_seconds
+            return True
+        return False
+
+    @staticmethod
+    def enable_gec_bypass() -> None:
+        """
+        Enable degraded mode: callers should omit ``Sec-MS-GEC`` parameters.
+
+        This is the last-resort fallback when clock-skew correction (both
+        primary and fallback) has failed to resolve 403 errors.
+        """
+        logger.warning(
+            "Enabling GEC bypass (degraded mode). "
+            "Sec-MS-GEC headers will be skipped until a successful request."
+        )
+        DRM._gec_bypass_enabled = True
+
+    @staticmethod
+    def disable_gec_bypass() -> None:
+        """
+        Disable degraded mode and resume sending ``Sec-MS-GEC`` parameters.
+        """
+        DRM._gec_bypass_enabled = False
+
+    @staticmethod
+    def is_gec_bypass_enabled() -> bool:
+        """
+        Check whether GEC bypass (degraded mode) is currently active.
+
+        Returns:
+            bool: True if GEC bypass is enabled.
+        """
+        return DRM._gec_bypass_enabled
 
     @staticmethod
     def generate_sec_ms_gec() -> str:

@@ -24,6 +24,9 @@ async def __list_voices(
     JSON response. This function is used by list_voices() and makes it easier to
     handle client response errors related to clock skew.
 
+    When GEC bypass (degraded mode) is active, the Sec-MS-GEC parameters are
+    omitted from the request URL.
+
     Args:
         session (aiohttp.ClientSession): The aiohttp session to use for the request.
         ssl_ctx (ssl.SSLContext): The SSL context to use for the request.
@@ -32,15 +35,22 @@ async def __list_voices(
     Returns:
         List[Voice]: A list of voices and their attributes.
     """
+    if DRM.is_gec_bypass_enabled():
+        url = VOICE_LIST
+    else:
+        url = (
+            f"{VOICE_LIST}&Sec-MS-GEC={DRM.generate_sec_ms_gec()}"
+            f"&Sec-MS-GEC-Version={SEC_MS_GEC_VERSION}"
+        )
+
     async with session.get(
-        f"{VOICE_LIST}&Sec-MS-GEC={DRM.generate_sec_ms_gec()}"
-        f"&Sec-MS-GEC-Version={SEC_MS_GEC_VERSION}",
+        url,
         headers=DRM.headers_with_muid(VOICE_HEADERS),
         proxy=proxy,
         ssl=ssl_ctx,
         raise_for_status=True,
-    ) as url:
-        data: List[Any] = json.loads(await url.text())
+    ) as url_resp:
+        data: List[Any] = json.loads(await url_resp.text())
 
     for voice in data:
         if "VoiceTag" not in voice:
@@ -78,8 +88,28 @@ async def list_voices(
             if e.status != 403:
                 raise
 
-            DRM.handle_client_response_error(e)
-            data = await __list_voices(session, _SSL_CTX, proxy)
+            # --- Tier 1: try to adjust clock skew from server Date header ---
+            try:
+                DRM.handle_client_response_error(e)
+            except Exception:
+                # Date header missing or unparseable — fall back to the
+                # last known good skew (if any).
+                DRM.try_fallback_skew()
+
+            try:
+                data = await __list_voices(session, _SSL_CTX, proxy)
+            except aiohttp.ClientResponseError as e2:
+                if e2.status != 403:
+                    raise
+
+                # --- Tier 2: skip GEC headers entirely (degraded mode) ---
+                DRM.enable_gec_bypass()
+                try:
+                    data = await __list_voices(session, _SSL_CTX, proxy)
+                    DRM.disable_gec_bypass()
+                except aiohttp.ClientResponseError as e3:
+                    DRM.enable_gec_bypass()
+                    raise e3
     return data
 
 
