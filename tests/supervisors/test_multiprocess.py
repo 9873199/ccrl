@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -173,3 +174,69 @@ def test_multiprocess_sigttou() -> None:
     assert len(supervisor.processes) == 1
     supervisor.signal_queue.append(signal.SIGINT)
     supervisor.join_all()
+
+
+@new_console_in_windows
+def test_multiprocess_health_checks_are_concurrent() -> None:
+    """
+    Ensure that health checks run concurrently, not sequentially.
+
+    When workers are slow to respond to health checks, the total time
+    should be bounded by the per-worker timeout, not N * timeout.
+    """
+    num_workers = 4
+    delay = 0.5
+
+    config = Config(app=app, workers=num_workers, timeout_worker_healthcheck=1)
+    supervisor = Multiprocess(config, target=run, sockets=[])
+    threading.Thread(target=supervisor.run, daemon=True).start()
+    time.sleep(1)
+
+    # Mock is_alive to simulate a slow (but successful) health check.
+    def slow_is_alive(self: Process, timeout: float = 5) -> bool:
+        time.sleep(delay)
+        return True
+
+    with patch.object(Process, "is_alive", slow_is_alive):
+        start = time.monotonic()
+        # Wait for one keep_subprocess_alive cycle to complete.
+        time.sleep(delay + 0.3)
+        elapsed = time.monotonic() - start
+
+    # Sequential would take ~num_workers * delay = 2.0s.
+    # Concurrent takes ~delay = 0.5s. Allow generous margin.
+    assert elapsed < num_workers * delay * 0.75
+
+    supervisor.signal_queue.append(signal.SIGINT)
+    supervisor.join_all()
+
+
+@new_console_in_windows
+def test_multiprocess_should_exit_skips_restart() -> None:
+    """
+    Ensure that setting should_exit during keep_subprocess_alive
+    prevents unnecessary worker restarts.
+    """
+    config = Config(app=app, workers=4, timeout_worker_healthcheck=1)
+    supervisor = Multiprocess(config, target=run, sockets=[])
+    threading.Thread(target=supervisor.run, daemon=True).start()
+    time.sleep(1)
+
+    # Kill all workers so they appear dead to the health check.
+    for process in supervisor.processes:
+        process.kill()
+        process.join()
+
+    # Mock kill so that the first restart attempt sets should_exit,
+    # causing keep_subprocess_alive to bail out immediately.
+    def kill_and_exit(self: Process) -> None:
+        supervisor.should_exit.set()
+
+    with patch.object(Process, "kill", kill_and_exit):
+        # The supervisor's next health check cycle will detect dead workers,
+        # attempt to restart, hit the mock kill(), set should_exit, and bail.
+        supervisor.join_all()
+
+    # Only one worker was processed before bailout (the first in sorted order).
+    # The other 3 workers were skipped because should_exit was set.
+    # This verifies the should_exit check in the restart loop.

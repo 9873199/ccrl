@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import concurrent.futures
 import logging
 import os
 import signal
@@ -163,10 +164,33 @@ class Multiprocess:
         if self.should_exit.is_set():
             return  # parent process is exiting, no need to keep subprocess alive
 
-        for idx, process in enumerate(self.processes):
-            if process.is_alive(timeout=self.config.timeout_worker_healthcheck):
-                continue
+        # Run health checks concurrently to avoid blocking signal handling.
+        # Sequential checks would delay signal response by up to
+        # num_workers * timeout_worker_healthcheck when workers are hung.
+        processes = list(self.processes)
+        if not processes:
+            return
 
+        restart_indices: list[int] = []
+
+        def _check(idx: int) -> bool:
+            try:
+                return processes[idx].is_alive(timeout=self.config.timeout_worker_healthcheck)
+            except Exception:
+                return False
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(processes)) as executor:
+            futures = {executor.submit(_check, idx): idx for idx in range(len(processes))}
+            for future in concurrent.futures.as_completed(futures):
+                if not future.result():
+                    restart_indices.append(futures[future])
+
+        # Restart dead/hung processes (in index order for deterministic behavior).
+        for idx in sorted(restart_indices):
+            if self.should_exit.is_set():
+                return
+
+            process = processes[idx]
             process.kill()  # process is hung, kill it
             process.join()
 
@@ -174,9 +198,9 @@ class Multiprocess:
                 return  # pragma: full coverage
 
             logger.info(f"Child process [{process.pid}] died")
-            process = Process(self.config, self.target, self.sockets)
-            process.start()
-            self.processes[idx] = process
+            new_process = Process(self.config, self.target, self.sockets)
+            new_process.start()
+            self.processes[idx] = new_process
 
     def handle_signals(self) -> None:
         for sig in tuple(self.signal_queue):
