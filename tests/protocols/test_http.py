@@ -747,6 +747,7 @@ async def test_max_concurrency(http_protocol_cls: type[HTTPProtocol]):
                 b"content-type: text/plain; charset=utf-8",
                 b"content-length: 19",
                 b"connection: close",
+                b"retry-after: 120",
                 b"",
                 b"Service Unavailable",
             ]

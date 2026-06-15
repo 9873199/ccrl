@@ -5,6 +5,7 @@ from uvicorn._types import ASGIReceiveCallable, ASGISendCallable, Scope
 CLOSE_HEADER = (b"connection", b"close")
 
 HIGH_WATER_LIMIT = 65536
+RETRY_AFTER_HEADER = b"120"
 
 
 class FlowControl:
@@ -48,6 +49,7 @@ async def service_unavailable(scope: Scope, receive: ASGIReceiveCallable, send: 
                 (b"content-type", b"text/plain; charset=utf-8"),
                 (b"content-length", b"19"),
                 (b"connection", b"close"),
+                (b"retry-after", RETRY_AFTER_HEADER),
             ],
         }
     )
