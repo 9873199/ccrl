@@ -1,0 +1,13 @@
+{
+  "name": "nyaovim",
+  "version": "0.0.0",
+  "homepage": "https://github.com/rhysd/NyaoVim",
+  "authors": [
+    "rhysd <lin90162@yahoo.co.jp>"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "polymer": "^2.5.0",
+    "webcomponentsjs": "^1.1.0"
+  }
+}

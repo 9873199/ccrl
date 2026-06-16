@@ -1,0 +1,10 @@
+npm-debug.log
+/app.asar
+/.git
+/test
+/Guardfile
+/tslint.json
+/scripts
+/app
+/dist
+/.npmrc
